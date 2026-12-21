@@ -4,6 +4,8 @@
 /Software/Drivers
 /Software/build
 /Software/build/Debug
+/Software_G474/Drivers
+/Software_G474/build
 
 *.o
 *.obj
