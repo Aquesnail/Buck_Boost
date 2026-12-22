@@ -47,7 +47,13 @@
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
-
+/* Definitions for uiDrawTask (置于 USER CODE 内防止 CubeMX 重新生成时覆盖) */
+osThreadId_t uiDrawTaskHandle;
+const osThreadAttr_t uiDrawTask_attributes = {
+  .name = "uiDrawTask",
+  .priority = (osPriority_t) osPriorityBelowNormal,
+  .stack_size = 512 * 4
+};
 /* USER CODE END Variables */
 /* Definitions for defaultTask */
 osThreadId_t defaultTaskHandle;
@@ -59,7 +65,7 @@ const osThreadAttr_t defaultTask_attributes = {
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
-
+void StartUIDrawTask(void *argument);
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
@@ -97,7 +103,8 @@ void MX_FREERTOS_Init(void) {
   defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
-  /* add threads, ... */
+  /* creation of uiDrawTask */
+  uiDrawTaskHandle = osThreadNew(StartUIDrawTask, NULL, &uiDrawTask_attributes);
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
@@ -131,6 +138,17 @@ void StartDefaultTask(void *argument)
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
+void StartUIDrawTask(void *argument)
+{
+  /* 等待按键任务先完成初始化 */
+  osDelay(100);
 
+  /* Infinite loop — 仅负责屏幕刷新（较低优先级） */
+  for(;;)
+  {
+    UI_Draw_Handler();
+    osDelay(50);
+  }
+}
 /* USER CODE END Application */
 

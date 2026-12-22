@@ -62,8 +62,8 @@ typedef struct {
 
 // --- 环路控制器变量 ---
 // --- 环路控制器变量 ---
-/* 电压外环 PI: 目标穿越 f_cv ~ 450Hz (470uF) / ~230Hz (940uF), 零点 ~ 95Hz */
-static PI_Controller_t v_pi = {1.5f, 900.0f, 0.0f};
+/* 电压外环 PI: 目标穿越 f_cv ~ 395Hz @ Cout=1410uF, 零点 ~ 100Hz */
+static PI_Controller_t v_pi = {3.5f, 2200.0f, 0.0f};
 
 // 【修改】内环直接使用标准浮点 PI 结构体
 typedef struct {
@@ -123,6 +123,70 @@ static volatile uint8_t ocp_fault = 0;
 static uint8_t ocp_debounce_cnt = 0;
 static volatile uint8_t hw_brk_fault = 0;
 static uint8_t open_loop_enable = 0;
+
+/* --- 片上 10kHz 单次预触发录波器 (1024 点 x 4 通道 float = 16KB RAM) ---
+ * 通过 J-Link 后台写 scope_trig_dir (0=下降沿, 1=上升沿, 2=立即) 和 scope_arm=1 启动;
+ * 录满后自动置 scope_done=1, 起点索引为 (scope_trig_idx + SCOPE_LEN - SCOPE_PRE_PTS) % SCOPE_LEN。
+ */
+#define SCOPE_LEN      1024U
+#define SCOPE_PRE_PTS  200U
+volatile float    scope_ch0[SCOPE_LEN];  // raw_vout (未滤波输出电压)
+volatile float    scope_ch1[SCOPE_LEN];  // powerMeas.iout (输出电流)
+volatile float    scope_ch2[SCOPE_LEN];  // measured_il (电感电流)
+volatile float    scope_ch3[SCOPE_LEN];  // target_il_amps (内环目标电流)
+volatile float    scope_trig_level = 0.7f;
+volatile uint8_t  scope_trig_dir   = 1;  // 0=Iout下降沿, 1=Iout上升沿, 2=立即
+volatile uint8_t  scope_arm        = 0;
+volatile uint8_t  scope_done       = 0;
+volatile uint8_t  scope_state      = 0;  // 0=空闲, 1=预采, 2=等触发, 3=后采
+volatile uint32_t scope_trig_idx   = 0;
+static uint32_t   scope_wr_idx     = 0;
+static uint32_t   scope_cnt        = 0;
+static float      scope_prev_iout  = 0.0f;
+
+static inline void Scope_Record(float vout_raw, float iout, float il, float ti) {
+    if (scope_arm) {
+        scope_arm   = 0;
+        scope_done  = 0;
+        scope_wr_idx = 0;
+        scope_cnt   = 0;
+        scope_prev_iout = iout;
+        scope_state = (scope_trig_dir == 2U) ? 3U : 1U;
+        if (scope_state == 3U) scope_trig_idx = 0;
+    }
+    if (scope_state == 0U) return;
+
+    scope_ch0[scope_wr_idx] = vout_raw;
+    scope_ch1[scope_wr_idx] = iout;
+    scope_ch2[scope_wr_idx] = il;
+    scope_ch3[scope_wr_idx] = ti;
+
+    if (scope_state == 1U) {
+        if (++scope_cnt >= SCOPE_PRE_PTS) {
+            scope_state = 2U;
+        }
+    } else if (scope_state == 2U) {
+        uint8_t hit = 0U;
+        if (scope_trig_dir == 1U && scope_prev_iout <= scope_trig_level && iout > scope_trig_level) {
+            hit = 1U;
+        } else if (scope_trig_dir == 0U && scope_prev_iout >= scope_trig_level && iout < scope_trig_level) {
+            hit = 1U;
+        }
+        if (hit) {
+            scope_trig_idx = scope_wr_idx;
+            scope_cnt = 0U;
+            scope_state = 3U;
+        }
+    } else {
+        if (++scope_cnt >= (SCOPE_LEN - SCOPE_PRE_PTS)) {
+            scope_state = 0U;
+            scope_done  = 1U;
+        }
+    }
+
+    scope_prev_iout = iout;
+    if (++scope_wr_idx >= SCOPE_LEN) scope_wr_idx = 0U;
+}
 
 /* 传感器标定参数 (I = V_adc * K + B, 三路检流均为负斜率) */
 #define Vout_K  11.9855f
@@ -640,4 +704,7 @@ void Control_Tick_Hook(void) {
 
     // 电压外环 → 电流内环目标值 (物理安培)
     target_il_amps = target_i_amps;
+
+    // 8. 片上 10kHz 录波采样 (空闲时仅 2 次字节判断, ~30ns)
+    Scope_Record(raw_vout, powerMeas.iout, measured_il, target_il_amps);
 }

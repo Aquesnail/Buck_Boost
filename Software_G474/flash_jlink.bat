@@ -15,6 +15,7 @@ if not exist "%HEX%" (
     echo connect
     echo r
     echo h
+    echo erase
     echo loadfile "%HEX%"
     echo r
     echo g
